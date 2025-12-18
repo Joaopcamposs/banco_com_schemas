@@ -15,7 +15,6 @@ class LerEmpresaSchema(BaseModel):
 class CadastrarUsuarioSchema(BaseModel):
     email: str
     senha: str
-    empresa_id: UUID4
 
 
 class LerUsuarioSchema(BaseModel):

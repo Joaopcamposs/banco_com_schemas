@@ -17,10 +17,10 @@ from src.schemas import TokenData
 current_user: ContextVar["Usuario"] = ContextVar("current_user")
 
 
-def authenticate_user(username: str, password: str) -> None | UsuariosPublicos:
+async def authenticate_user(username: str, password: str) -> None | UsuariosPublicos:
     from src.repositorios import UserRepository
 
-    usuario = UserRepository().get_public_user_by_email(username)
+    usuario = await UserRepository().get_public_user_by_email(username)
 
     if not usuario:
         return None
@@ -65,7 +65,7 @@ async def get_current_user(
     except (InvalidTokenError, ValidationError):
         raise credentials_exception
 
-    user = UserRepository().get_user_by_email_and_empresa_id(email, empresa_id)
+    user = await UserRepository().get_user_by_email_and_empresa_id(email, empresa_id)
 
     if user is None:
         raise credentials_exception
