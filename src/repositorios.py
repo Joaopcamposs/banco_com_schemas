@@ -6,7 +6,7 @@ from src.banco_de_dados import (
     create_tenant_schema,
     get_tenant_session,
 )
-from src.executores import hash_email, decrypt_email, encrypt_email, hash_password
+from src.utils import hash_email, decrypt_email, encrypt_email, hash_password
 from src.models import Usuario, Empresa, UsuariosPublicos
 
 

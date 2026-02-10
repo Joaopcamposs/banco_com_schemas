@@ -4,15 +4,13 @@ from typing import Annotated
 
 import jwt
 from fastapi import Depends, HTTPException
-from fastapi.security import SecurityScopes
 from passlib.exc import InvalidTokenError
 from pydantic import ValidationError
 from starlette import status
 
 from src.constantes import SECRET_KEY, ALGORITHM, oauth2_scheme
-from src.executores import verify_password
+from src.utils import verify_password
 from src.models import Usuario, UsuariosPublicos
-from src.schemas import TokenData
 
 current_user: ContextVar["Usuario"] = ContextVar("current_user")
 
@@ -40,15 +38,10 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
     return encoded_jwt
 
 
-async def get_current_user(
-    security_scopes: SecurityScopes, token: Annotated[str, Depends(oauth2_scheme)]
-):
+async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]):
     from src.repositorios import UserRepository
 
-    if security_scopes.scopes:
-        authenticate_value = f'Bearer scope="{security_scopes.scope_str}"'
-    else:
-        authenticate_value = "Bearer"
+    authenticate_value = "Bearer"
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -60,8 +53,6 @@ async def get_current_user(
         empresa_id = payload.get("id_empresa")
         if email is None:
             raise credentials_exception
-        token_scopes = payload.get("scopes", [])
-        token_data = TokenData(scopes=token_scopes, username=email)
     except (InvalidTokenError, ValidationError):
         raise credentials_exception
 
@@ -69,13 +60,7 @@ async def get_current_user(
 
     if user is None:
         raise credentials_exception
-    for scope in security_scopes.scopes:
-        if scope not in token_data.scopes:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not enough permissions",
-                headers={"WWW-Authenticate": authenticate_value},
-            )
+
     current_user.set(user)
 
     return user

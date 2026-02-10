@@ -4,7 +4,6 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi.security import OAuth2PasswordBearer
 from passlib.context import CryptContext
-from pydantic import ConfigDict
 from pydantic_settings import BaseSettings
 
 load_dotenv()
@@ -22,8 +21,6 @@ class Settings(BaseSettings):
     secret_key: str = "default-secret-key-change-in-prod"
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
-
-    model_config = ConfigDict(env_file=".env")
 
 
 settings = Settings()
@@ -48,5 +45,4 @@ ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
 
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="api/token",
-    scopes={"me": "Read information about the current user.", "items": "Read items."},
 )

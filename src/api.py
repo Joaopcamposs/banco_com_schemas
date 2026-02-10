@@ -2,13 +2,12 @@ import os
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Annotated
-import logging
 
 from fastapi import FastAPI, APIRouter, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 
 from src.constantes import ACCESS_TOKEN_EXPIRE_MINUTES
-from src.executores import decrypt_email
+from src.utils import decrypt_email
 from src.models import UsuariosPublicos
 from src.repositorios import CompanyRepository, UserRepository
 from src.schemas import (
@@ -24,8 +23,6 @@ from src.seguranca import (
     authenticate_user,
     current_user,
 )
-
-logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -51,7 +48,6 @@ app = FastAPI(
 
 @app.get("/")
 async def test():
-    logger.info("Health check requested")
     return {"message": "API está no ar!"}
 
 
@@ -64,18 +60,15 @@ async def login_for_access_token(
 ) -> Token:
     user = await authenticate_user(form_data.username, form_data.password)
     if not user:
-        logger.warning(f"Failed login attempt for {form_data.username}")
         raise HTTPException(status_code=400, detail="Incorrect username or password")
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(
         data={
             "email": decrypt_email(user.email_enc),
             "id_empresa": str(user.empresa_id),
-            "scopes": form_data.scopes,
         },
         expires_delta=access_token_expires,
     )
-    logger.info(f"User {form_data.username} logged in successfully")
     return Token(access_token=access_token, token_type="bearer")
 
 

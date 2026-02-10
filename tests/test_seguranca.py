@@ -3,7 +3,7 @@ import pytest
 
 from src.constantes import SECRET_KEY, ALGORITHM
 from src.seguranca import authenticate_user, create_access_token
-from src.executores import hash_password
+from src.utils import hash_password
 
 
 def test_create_access_token():
