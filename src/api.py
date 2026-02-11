@@ -1,23 +1,31 @@
+"""Módulo principal da API FastAPI.
+
+Define a aplicação FastAPI, os roteadores (login, empresas, usuários),
+e os endpoints REST para autenticação, CRUD de empresas e CRUD de usuários.
+Inclui o lifespan para inicialização automática da primeira empresa e usuário.
+"""
+
 import os
 from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Annotated
 
 from fastapi import FastAPI, APIRouter, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 
-from src.constantes import ACCESS_TOKEN_EXPIRE_MINUTES
+from src.constants import ACCESS_TOKEN_EXPIRE_MINUTES
 from src.utils import decrypt_email
-from src.models import UsuariosPublicos
-from src.repositorios import CompanyRepository, UserRepository
+from src.models import PublicUser, User
+from src.repositories import CompanyRepository, UserRepository
 from src.schemas import (
-    LerEmpresaSchema,
-    CadastrarEmpresaSchema,
-    LerUsuarioSchema,
-    CadastrarUsuarioSchema,
+    ReadCompanySchema,
+    CreateCompanySchema,
+    ReadUserSchema,
+    CreateUserSchema,
     Token,
 )
-from src.seguranca import (
+from src.security import (
     create_access_token,
     get_current_user,
     authenticate_user,
@@ -26,17 +34,22 @@ from src.seguranca import (
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    if not os.getenv("TESTING"):
-        from src.banco_de_dados import criar_primeira_empresa_e_usuario
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """Gerenciador de ciclo de vida da aplicação FastAPI.
 
-        await criar_primeira_empresa_e_usuario()
+    Na inicialização, cria a primeira empresa e usuário caso o ambiente
+    não seja de teste e ainda não existam tenants no banco de dados.
+    """
+    if not os.getenv("TESTING"):
+        from src.database import create_first_company_and_user
+
+        await create_first_company_and_user()
     yield
 
 
-app = FastAPI(
-    title="API Sistema Base Backend",
-    description="APIs REST",
+app: FastAPI = FastAPI(
+    title="API Base System Backend",
+    description="REST APIs",
     version="0.1.0",
     docs_url="/docs",
     redoc_url="/redoc",
@@ -47,82 +60,144 @@ app = FastAPI(
 
 
 @app.get("/")
-async def test():
-    return {"message": "API está no ar!"}
+async def health_check() -> dict[str, str]:
+    """Endpoint de verificação de saúde da API.
+
+    Returns:
+        Dicionário com mensagem indicando que a API está funcionando.
+    """
+    return {"message": "API is running!"}
 
 
-router_seguranca = APIRouter(prefix="/api", tags=["Login"])
+security_router: APIRouter = APIRouter(prefix="/api", tags=["Login"])
 
 
-@router_seguranca.post("/token")
+@security_router.post("/token")
 async def login_for_access_token(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
 ) -> Token:
-    user = await authenticate_user(form_data.username, form_data.password)
+    """Endpoint de autenticação que retorna um token JWT.
+
+    Recebe credenciais via formulário OAuth2 e retorna um token de acesso
+    caso as credenciais sejam válidas.
+
+    Args:
+        form_data: Dados do formulário contendo username (e-mail) e password.
+
+    Returns:
+        Objeto Token com o access_token e token_type.
+
+    Raises:
+        HTTPException: Se as credenciais forem inválidas (400).
+    """
+    user: PublicUser | None = await authenticate_user(
+        form_data.username, form_data.password
+    )
     if not user:
         raise HTTPException(status_code=400, detail="Incorrect username or password")
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(
+    access_token_expires: timedelta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token: str = create_access_token(
         data={
             "email": decrypt_email(user.email_enc),
-            "id_empresa": str(user.empresa_id),
+            "company_id": str(user.company_id),
         },
         expires_delta=access_token_expires,
     )
     return Token(access_token=access_token, token_type="bearer")
 
 
-@router_seguranca.get("/users/me/", response_model=LerUsuarioSchema)
+@security_router.get("/users/me/", response_model=ReadUserSchema)
 async def read_users_me(
-    current_user: Annotated[UsuariosPublicos, Depends(get_current_user)],
-):
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """Retorna os dados do usuário autenticado.
+
+    Args:
+        current_user: Usuário atual obtido via dependência de autenticação.
+
+    Returns:
+        Dados do usuário autenticado.
+    """
     return current_user
 
 
-router_empresa = APIRouter(
-    prefix="/api/v1", tags=["Empresas"], dependencies=[Depends(get_current_user)]
+company_router: APIRouter = APIRouter(
+    prefix="/api/v1",
+    tags=["Companies"],
+    dependencies=[Depends(get_current_user)],
 )
 
 
-@router_empresa.get("/empresas", response_model=list[LerEmpresaSchema])
-async def listar_empresas(
-    current_user: Annotated[UsuariosPublicos, Depends(get_current_user)],
-):
-    empresas = await CompanyRepository().list(str(current_user.empresa_id))
-    return empresas
+@company_router.get("/companies", response_model=list[ReadCompanySchema])
+async def list_companies(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[ReadCompanySchema]:
+    """Lista todas as empresas do tenant do usuário autenticado.
+
+    Args:
+        current_user: Usuário atual obtido via dependência de autenticação.
+
+    Returns:
+        Lista de empresas do tenant.
+    """
+    companies = await CompanyRepository().list(str(current_user.company_id))
+    return companies
 
 
-@router_empresa.post("/empresa", response_model=LerEmpresaSchema)
-async def cadastrar_empresa(payload: CadastrarEmpresaSchema):
-    empresa = await CompanyRepository().create(payload.nome)
-    return empresa
+@company_router.post("/companies", response_model=ReadCompanySchema)
+async def create_company(payload: CreateCompanySchema) -> ReadCompanySchema:
+    """Cria uma nova empresa com seu próprio schema de tenant.
+
+    Args:
+        payload: Dados da empresa a ser criada (nome).
+
+    Returns:
+        Dados da empresa recém-criada.
+    """
+    company = await CompanyRepository().create(payload.name)
+    return company
 
 
-router_usuario = APIRouter(
-    prefix="/api/v1", tags=["Usuários"], dependencies=[Depends(get_current_user)]
+user_router: APIRouter = APIRouter(
+    prefix="/api/v1",
+    tags=["Users"],
+    dependencies=[Depends(get_current_user)],
 )
 
 
-@router_usuario.get("/usuarios", response_model=list[LerUsuarioSchema])
-async def listar_usuarios():
-    usuario_atual = current_user.get()
+@user_router.get("/users", response_model=list[ReadUserSchema])
+async def list_users() -> list[ReadUserSchema]:
+    """Lista todos os usuários da empresa do usuário autenticado.
 
-    usuarios = await UserRepository().list(usuario_atual.empresa_id)
-    return usuarios
+    Returns:
+        Lista de usuários da empresa.
+    """
+    authenticated_user: User = current_user.get()
+
+    users = await UserRepository().list(authenticated_user.company_id)
+    return users
 
 
-@router_usuario.post("/usuario", response_model=LerUsuarioSchema)
-async def cadastrar_usuarios(
-    payload: CadastrarUsuarioSchema,
-):
-    usuario_atual = current_user.get()
+@user_router.post("/users", response_model=ReadUserSchema)
+async def create_user(
+    payload: CreateUserSchema,
+) -> ReadUserSchema:
+    """Cria um novo usuário na empresa do usuário autenticado.
 
-    usuario = await UserRepository().create(
-        payload.email, payload.senha, usuario_atual.empresa_id
+    Args:
+        payload: Dados do usuário a ser criado (e-mail e senha).
+
+    Returns:
+        Dados do usuário recém-criado.
+    """
+    authenticated_user: User = current_user.get()
+
+    user = await UserRepository().create(
+        payload.email, payload.password, authenticated_user.company_id
     )
-    return usuario
+    return user
 
 
-app.include_router(router_seguranca)
-app.include_router(router_empresa)
-app.include_router(router_usuario)
+app.include_router(security_router)
+app.include_router(company_router)
+app.include_router(user_router)
